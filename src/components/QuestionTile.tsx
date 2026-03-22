@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { getSavedUsername, saveUsername } from "@/lib/username";
 import type { Question } from "@/lib/types";
 
 const VOTED_KEY = "atc_voted_questions";
@@ -33,17 +34,34 @@ export default function QuestionTile({ question, isNew }: Props) {
   const [localCount, setLocalCount] = useState(question.vote_count);
   const [animating, setAnimating] = useState(false);
   const [error, setError] = useState(false);
+  const [voters, setVoters] = useState<string[]>([]);
+  const [askingName, setAskingName] = useState(false);
+  const [nameInput, setNameInput] = useState("");
 
   // Sync vote_count from parent when it changes via Realtime
   if (question.vote_count !== localCount && !animating) {
     setLocalCount(question.vote_count);
   }
 
-  async function handleVote(e: React.MouseEvent) {
-    e.stopPropagation();
-    if (voted) return;
+  // Fetch voters for this question
+  useEffect(() => {
+    async function fetchVoters() {
+      const { data } = await supabase
+        .from("votes")
+        .select("voter_name")
+        .eq("question_id", question.id)
+        .order("created_at", { ascending: true });
+      if (data) {
+        const names = data
+          .map((v) => v.voter_name)
+          .filter((n) => n && n !== "anonymous");
+        setVoters(names);
+      }
+    }
+    fetchVoters();
+  }, [question.id, localCount]);
 
-    // Optimistic update
+  async function doVote(voterName: string) {
     setVoted(true);
     setLocalCount((c) => c + 1);
     setAnimating(true);
@@ -51,11 +69,10 @@ export default function QuestionTile({ question, isNew }: Props) {
 
     const { error: insertError } = await supabase.from("votes").insert({
       question_id: question.id,
-      voter_name: "anonymous", // Pre-auth: no user identity
+      voter_name: voterName,
     });
 
     if (insertError) {
-      // Revert
       setVoted(false);
       setLocalCount((c) => c - 1);
       setError(true);
@@ -64,9 +81,45 @@ export default function QuestionTile({ question, isNew }: Props) {
     }
 
     saveVotedId(question.id);
+    saveUsername(voterName);
+    setVoters((prev) => [...prev, voterName]);
+  }
+
+  async function handleVote(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (voted) return;
+
+    const savedName = getSavedUsername();
+    if (savedName) {
+      doVote(savedName);
+    } else {
+      // Need to ask for name first
+      setAskingName(true);
+    }
+  }
+
+  function handleNameSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!nameInput.trim()) return;
+    setAskingName(false);
+    doVote(nameInput.trim());
+    setNameInput("");
   }
 
   const timeAgo = getTimeAgo(question.created_at);
+
+  // Format "Upvoted by" text
+  function renderVoters() {
+    if (voters.length === 0) return null;
+    const unique = [...new Set(voters)];
+    if (unique.length <= 2) {
+      return unique.join(" and ");
+    }
+    return `${unique[0]}, ${unique[1]}, and ${unique.length - 2} other${unique.length - 2 === 1 ? "" : "s"}`;
+  }
+
+  const voterText = renderVoters();
 
   return (
     <div
@@ -123,6 +176,48 @@ export default function QuestionTile({ question, isNew }: Props) {
             </span>
           )}
         </div>
+
+        {/* Upvoted by */}
+        {voterText && (
+          <div className="text-xs text-stone-400 mt-1">
+            Upvoted by{" "}
+            <span className="text-stone-500">{voterText}</span>
+          </div>
+        )}
+
+        {/* Inline name prompt for first-time voters */}
+        {askingName && (
+          <form
+            onSubmit={handleNameSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="mt-3 flex gap-2 items-center"
+          >
+            <input
+              autoFocus
+              type="text"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              placeholder="Your name to upvote"
+              className="px-3 py-1.5 text-sm border border-stone-200 rounded-lg bg-white
+                text-stone-900 placeholder:text-stone-400 outline-none
+                focus:border-teal-700 focus:ring-2 focus:ring-teal-700/10"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1.5 text-sm font-medium text-white bg-amber-500 rounded-lg
+                hover:bg-amber-600 transition-colors duration-[180ms]"
+            >
+              Upvote
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setAskingName(false); }}
+              className="px-2 py-1.5 text-sm text-stone-400 hover:text-stone-600"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
 
         {error && (
           <p className="text-xs text-red-600 mt-2">

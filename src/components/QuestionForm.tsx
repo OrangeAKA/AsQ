@@ -1,12 +1,17 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { getSavedUsername, saveUsername } from "@/lib/username";
 
 const TITLE_MAX = 150;
 const BODY_MAX = 2000;
 
-export default function QuestionForm() {
+interface FormProps {
+  onSuccess?: () => void;
+}
+
+export default function QuestionForm({ onSuccess }: FormProps = {}) {
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [errors, setErrors] = useState<{ name?: string; body?: string }>({});
@@ -16,6 +21,12 @@ export default function QuestionForm() {
     message: string;
   } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+
+  // Pre-fill name from localStorage if saved
+  useEffect(() => {
+    const saved = getSavedUsername();
+    if (saved) setName(saved);
+  }, []);
 
   function validate(): boolean {
     const next: typeof errors = {};
@@ -56,9 +67,13 @@ export default function QuestionForm() {
     }
 
     setToast({ type: "success", message: "Your question has been posted!" });
+    saveUsername(name.trim());
     setBody("");
     // Keep name for convenience (they'll likely post again)
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => {
+      setToast(null);
+      onSuccess?.();
+    }, 2000);
   }
 
   return (
